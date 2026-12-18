@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartRoom Gateway</title>
+<style>
+  :root{--bg:#f4f6f9;--card:#fff;--tx:#1d2733;--mut:#6b7785;--ok:#1b9e5a;--bad:#d64545;--warn:#e69a00;--pri:#2563eb;--bd:#dfe4ea}
+  @media (prefers-color-scheme:dark){:root{--bg:#10151c;--card:#19212b;--tx:#e6ebf1;--mut:#92a0b0;--bd:#2b3644}}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+  header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--bd);background:var(--card)}
+  h1{font-size:18px;margin:0} .pill{padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;color:#fff;background:var(--mut)}
+  .pill.ok{background:var(--ok)} .pill.bad{background:var(--bad)} .pill.warn{background:var(--warn)}
+  main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px}
+  .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+  .big{font-size:34px;font-weight:700} .unit{font-size:14px;color:var(--mut)}
+  .kv{min-width:120px} .kv small{display:block;color:var(--mut);font-size:12px}
+  button{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:8px 14px;border-radius:8px;cursor:pointer;font-size:14px}
+  button:hover{border-color:var(--pri)} button.pri{background:var(--pri);color:#fff;border-color:var(--pri)} button.bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+  input[type=number]{width:80px;padding:7px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)}
+  canvas{width:100%;height:200px;display:block}
+  table{width:100%;border-collapse:collapse;font-size:13px} th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd)}
+  .t-ANOMALY,.t-OVER_THRESHOLD,.t-NODE_OFFLINE{color:var(--bad);font-weight:600} .t-FAN_ON{color:var(--warn);font-weight:600}
+  .t-ANOMALY_CLEARED,.t-BACK_TO_NORMAL,.t-NODE_ONLINE,.t-CLOUD_ONLINE{color:var(--ok)}
+  .banner{display:none;padding:12px 16px;border-radius:10px;background:var(--bad);color:#fff;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>🌡️ SmartRoom – IoT Gateway local</h1>
+  <div class="row"><span id="mq" class="pill">CoreIOT: …</span><span id="clock" class="unit"></span></div>
+</header>
+<main>
+  <div id="banner" class="banner"></div>
+  <div id="nodes" class="row" style="align-items:stretch"></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><b>Biểu đồ nhiệt độ / độ ẩm (120 mẫu gần nhất)</b>
+    <span class="unit"><span style="color:#e5533d">■</span> Nhiệt độ °C &nbsp; <span style="color:#2563eb">■</span> Độ ẩm % &nbsp; <span style="color:#e69a00">■</span> Điểm bất thường ×100</span></div>
+    <canvas id="chart" width="1000" height="200"></canvas></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><b>Nhật ký sự kiện (phát hiện &amp; ghi nhận)</b>
+    <a href="/api/events.csv"><button>⬇ Xuất CSV</button></a></div>
+    <table><thead><tr><th>Thời gian</th><th>Node</th><th>Loại</th><th>Nội dung</th></tr></thead><tbody id="ev"></tbody></table></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let state=null;
+async function cmd(node,method,params){
+  await fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node,method,params})});
+  refresh();
+}
+function nodeCard(n){
+  const s=n.status||{}, on=n.online;
+  const ai=!n.ai_ready?'<span class="pill">AI đang học…</span>':(n.anomaly?'<span class="pill bad">BẤT THƯỜNG</span>':'<span class="pill ok">Bình thường</span>');
+  return `<div class="card" style="flex:1;min-width:320px">
+   <div class="row" style="justify-content:space-between"><b>${n.id}</b><span class="pill ${on?'ok':'bad'}">${on?'Online':'Offline'}</span></div>
+   <div class="row" style="margin:10px 0">
+     <div class="kv"><small>Nhiệt độ</small><span class="big">${s.temp??'--'}</span><span class="unit">°C</span></div>
+     <div class="kv"><small>Độ ẩm</small><span class="big">${s.hum??'--'}</span><span class="unit">%</span></div>
+     <div class="kv"><small>Quạt</small><span class="big">${s.fan?'BẬT':'TẮT'}</span></div></div>
+   <div class="row" style="margin-bottom:10px">${ai}<span class="unit">score ${n.score} · ${n.ai_backend} · ${n.ai_ms} ms</span></div>
+   <div class="row unit" style="margin-bottom:10px">Chế độ: <b>${s.mode??'--'}</b> · Ngưỡng: <b>${s.threshold??'--'}°C</b> · fw ${s.fw??'--'} · RSSI ${s.rssi??'--'} dBm · poll ${n.lat_avg??'--'} ms (min ${n.lat_min??'--'}/max ${n.lat_max??'--'})</div>
+   <div class="row">
+     <button class="pri" onclick="cmd('${n.id}','setFan',true)">Bật quạt</button>
+     <button onclick="cmd('${n.id}','setFan',false)">Tắt quạt</button>
+     <button onclick="cmd('${n.id}','setMode','auto')">Chế độ Auto</button></div>
+   <div class="row" style="margin-top:10px">
+     <input type="number" id="th_${n.id}" value="${s.threshold??32}" step="0.5">
+     <button onclick="cmd('${n.id}','setThreshold',parseFloat($('th_${n.id}').value))">Đặt ngưỡng</button>
+     <button class="bad" onclick="cmd('${n.id}','simHeat',8)">🔥 Giả lập nóng +8°C</button>
+     <button onclick="cmd('${n.id}','simHeat',0)">Hết giả lập</button></div></div>`;
+}
+function draw(){
+  if(!state||!state.nodes.length) return;
+  const h=(state.nodes.find(n=>n.online)||state.nodes[0]).hist||[];
+  const c=$('chart'),g=c.getContext('2d'),W=c.width,H=c.height;g.clearRect(0,0,W,H);
+  if(h.length<2) return;
+  const series=[['temp','#e5533d'],['hum','#2563eb'],['score','#e69a00']];
+  const val=(p,k)=>k==='score'?p[k]*100:p[k];
+  let all=[];h.forEach(p=>series.forEach(([k])=>all.push(val(p,k))));
+  let lo=Math.min(...all)-2,hi=Math.max(...all)+2;
+  g.strokeStyle='rgba(128,128,128,.25)';g.fillStyle='rgba(128,128,128,.8)';g.font='11px sans-serif';
+  for(let i=0;i<=4;i++){const y=H-(H-10)*i/4-5;g.beginPath();g.moveTo(30,y);g.lineTo(W,y);g.stroke();g.fillText((lo+(hi-lo)*i/4).toFixed(0),0,y+4);}
+  series.forEach(([k,col])=>{g.strokeStyle=col;g.lineWidth=2;g.beginPath();
+    h.forEach((p,i)=>{const x=30+(W-30)*i/(h.length-1),y=H-5-(H-10)*(val(p,k)-lo)/(hi-lo);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();});
+}
+async function refresh(){
+  try{
+    state=await (await fetch('/api/state')).json();
+    $('mq').textContent='CoreIOT: '+(state.mqtt?'đã kết nối':'chưa kết nối');$('mq').className='pill '+(state.mqtt?'ok':'warn');
+    const active=document.activeElement&&document.activeElement.tagName==='INPUT';
+    if(!active) $('nodes').innerHTML=state.nodes.map(nodeCard).join('');
+    const bad=state.nodes.filter(n=>n.anomaly);
+    $('banner').style.display=bad.length?'block':'none';
+    $('banner').textContent=bad.length?'⚠ AI phát hiện bất thường tại: '+bad.map(n=>n.id).join(', '):'';
+    draw();
+    const ev=await (await fetch('/api/events?limit=30')).json();
+    $('ev').innerHTML=ev.map(e=>`<tr><td>${new Date(e.ts*1000).toLocaleTimeString()}</td><td>${e.node}</td><td class="t-${e.type}">${e.type}</td><td>${e.message}</td></tr>`).join('');
+  }catch(e){}
+  $('clock').textContent=new Date().toLocaleString();
+}
+refresh();setInterval(refresh,2000);
+</script>
+</body>
+</html>

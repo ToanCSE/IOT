@@ -1,0 +1,26 @@
+# Copy file này thành config.yaml rồi sửa. KHÔNG commit config.yaml (chứa token).
+gateway:
+  host: 0.0.0.0
+  port: 8080
+  poll_interval: 3        # giây - chu kỳ gateway hỏi dữ liệu các node trong mạng LAN
+  publish_interval: 5     # giây - chu kỳ gateway gửi dữ liệu tổng hợp lên CoreIOT
+  db_path: events.db      # SQLite lưu sự kiện (N06)
+
+# Danh sách node trong mạng local (IP hiển thị trên Serial Monitor khi node khởi động)
+nodes:
+  - id: node1
+    url: http://192.168.1.50
+
+coreiot:
+  enabled: true           # đặt false nếu muốn chạy offline (chỉ giao diện local)
+  host: app.coreiot.io
+  port: 1883
+  access_token: "GATEWAY_DEVICE_ACCESS_TOKEN"   # token của thiết bị "SmartRoom-Gateway" trên CoreIOT
+
+ai:
+  min_train: 40           # số mẫu tối thiểu trước khi bắt đầu phát hiện bất thường
+  window: 300             # cửa sổ trượt dùng để huấn luyện
+  retrain_every: 60       # huấn luyện lại sau mỗi N mẫu
+  contamination: 0.02
+  min_temp_dev: 1.5       # độ lệch nhiệt tối thiểu (°C) so với trung bình để coi là bất thường
+  min_hum_dev: 6.0        # độ lệch ẩm tối thiểu (%)
